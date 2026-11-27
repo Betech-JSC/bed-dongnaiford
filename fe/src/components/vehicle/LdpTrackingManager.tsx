@@ -2,6 +2,13 @@
 
 import { useEffect, useRef } from "react";
 import { contactsAPI } from "@/lib/api";
+import {
+  htmlContainsFbPixelId,
+  htmlContainsGtagConfig,
+  htmlContainsGtagScript,
+  htmlContainsGtmId,
+  htmlContainsTikTokPixelId,
+} from "@/lib/trackingHtml";
 
 export interface SalesTrackingConfig {
   google_ads_id?: string;
@@ -189,6 +196,30 @@ function injectCustomHtml(
   return inserted;
 }
 
+function hasSsrTrackingMarker(
+  marker: string,
+  options?: { id?: string; saleId?: string }
+): boolean {
+  if (typeof document === "undefined") return false;
+  const elements = Array.from(
+    document.querySelectorAll(`[data-ldp-ssr-tracking="${marker}"]`)
+  );
+  if (elements.length === 0) return false;
+
+  return elements.some((el) => {
+    if (options?.id && el.getAttribute("data-ldp-ssr-id") !== options.id) {
+      return false;
+    }
+    if (options?.saleId) {
+      const elSaleId = el.getAttribute("data-ldp-ssr-sale-id");
+      if (elSaleId && elSaleId !== options.saleId) {
+        return false;
+      }
+    }
+    return true;
+  });
+}
+
 export interface LdpTrackingManagerProps {
   salesConsultant?: any;
   vehicleName?: string;
@@ -205,29 +236,56 @@ export default function LdpTrackingManager({
   salesEmail,
 }: LdpTrackingManagerProps) {
   const lastClickTimeRef = useRef<Record<string, number>>({});
+  const saleIdKey =
+    salesConsultant?.id !== undefined && salesConsultant?.id !== null
+      ? String(salesConsultant.id)
+      : "";
+  const serializedTrackingConfig =
+    typeof salesConsultant?.tracking_config === "string"
+      ? salesConsultant.tracking_config
+      : JSON.stringify(salesConsultant?.tracking_config ?? null);
 
-  // 1. Inject Sale's Advertising Pixels & Custom Scripts
+  // 1. Client-side fallback injection for Sale's Advertising Pixels & Custom Scripts
+  // (Skips anything already emitted by LdpServerTrackingScripts during SSR to avoid duplicates.)
   useEffect(() => {
     if (typeof window === "undefined" || !salesConsultant) return;
 
     const config = parseTrackingConfig(salesConsultant.tracking_config);
     const cleanupNodes: Element[] = [];
+    const saleIdOpt = saleIdKey || undefined;
+    const customAllHtml = [
+      config.inject_head || "",
+      config.inject_body_start || "",
+      config.inject_body_end || "",
+    ].join("\n");
 
     // 1.1 Google Ads (gtag.js)
     const googleAdsId = config.google_ads_id?.trim();
     if (googleAdsId) {
+      const hasSsrGoogleAdsScript = hasSsrTrackingMarker("google-ads", {
+        id: googleAdsId,
+        saleId: saleIdOpt,
+      });
+      const hasSsrGoogleAdsConfig = hasSsrTrackingMarker("google-ads-config", {
+        id: googleAdsId,
+        saleId: saleIdOpt,
+      });
+      const customHasGtagScript = htmlContainsGtagScript(customAllHtml, googleAdsId);
+      const customHasGtagConfig = htmlContainsGtagConfig(customAllHtml, googleAdsId);
+      const existingGtagScript = document.querySelector(
+        `script[src*="googletagmanager.com/gtag/js?id=${encodeURIComponent(googleAdsId)}"]`
+      );
+
       window.dataLayer = window.dataLayer || [];
       if (typeof window.gtag !== "function") {
-        window.gtag = function (...args: any[]) {
-          window.dataLayer!.push(args);
+        window.gtag = function () {
+          // eslint-disable-next-line prefer-rest-params
+          window.dataLayer!.push(arguments);
         };
         window.gtag("js", new Date());
       }
 
-      const existingGtagScript = document.querySelector(
-        `script[src*="googletagmanager.com/gtag/js?id=${encodeURIComponent(googleAdsId)}"]`
-      );
-      if (!existingGtagScript) {
+      if (!hasSsrGoogleAdsScript && !customHasGtagScript && !existingGtagScript) {
         const script = document.createElement("script");
         script.async = true;
         script.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(googleAdsId)}`;
@@ -236,22 +294,29 @@ export default function LdpTrackingManager({
         cleanupNodes.push(script);
       }
 
-      window.gtag("config", googleAdsId);
+      if (!hasSsrGoogleAdsConfig && !customHasGtagConfig && !existingGtagScript) {
+        window.gtag("config", googleAdsId);
+      }
     }
 
     // 1.2 Google Tag Manager (GTM)
     const gtmId = config.gtm_id?.trim();
     if (gtmId) {
-      window.dataLayer = window.dataLayer || [];
-      window.dataLayer.push({
-        "gtm.start": new Date().getTime(),
-        event: "gtm.js",
+      const hasSsrGtm = hasSsrTrackingMarker("gtm", {
+        id: gtmId,
+        saleId: saleIdOpt,
       });
-
+      const customHasGtm = htmlContainsGtmId(customAllHtml, gtmId);
       const existingGtmScript = document.querySelector(
         `script[src*="googletagmanager.com/gtm.js?id=${encodeURIComponent(gtmId)}"]`
       );
-      if (!existingGtmScript) {
+      if (!hasSsrGtm && !customHasGtm && !existingGtmScript) {
+        window.dataLayer = window.dataLayer || [];
+        window.dataLayer.push({
+          "gtm.start": new Date().getTime(),
+          event: "gtm.js",
+        });
+
         const script = document.createElement("script");
         script.async = true;
         script.src = `https://www.googletagmanager.com/gtm.js?id=${encodeURIComponent(gtmId)}`;
@@ -264,99 +329,116 @@ export default function LdpTrackingManager({
     // 1.3 Facebook Pixel
     const fbPixelId = config.facebook_pixel_id?.trim();
     if (fbPixelId) {
-      if (typeof window.fbq !== "function") {
-        const n: any = (window.fbq = function (...args: any[]) {
-          if (n.callMethod) {
-            n.callMethod.apply(n, args);
-          } else {
-            n.queue.push(args);
+      const hasSsrFb = hasSsrTrackingMarker("fb-pixel", {
+        id: fbPixelId,
+        saleId: saleIdOpt,
+      });
+      const customHasFb = htmlContainsFbPixelId(customAllHtml, fbPixelId);
+      if (!hasSsrFb && !customHasFb) {
+        if (typeof window.fbq !== "function") {
+          const n: any = (window.fbq = function (...args: any[]) {
+            if (n.callMethod) {
+              n.callMethod.apply(n, args);
+            } else {
+              n.queue.push(args);
+            }
+          });
+          if (!window._fbq) window._fbq = n;
+          n.push = n;
+          n.loaded = true;
+          n.version = "2.0";
+          n.queue = [];
+
+          const existingFbScript = document.querySelector(
+            'script[src*="connect.facebook.net/en_US/fbevents.js"]'
+          );
+          if (!existingFbScript) {
+            const script = document.createElement("script");
+            script.async = true;
+            script.src = "https://connect.facebook.net/en_US/fbevents.js";
+            script.setAttribute("data-ldp-sale-inject", "fb-pixel");
+            document.head.appendChild(script);
+            cleanupNodes.push(script);
           }
-        });
-        if (!window._fbq) window._fbq = n;
-        n.push = n;
-        n.loaded = true;
-        n.version = "2.0";
-        n.queue = [];
-
-        const existingFbScript = document.querySelector(
-          'script[src*="connect.facebook.net/en_US/fbevents.js"]'
-        );
-        if (!existingFbScript) {
-          const script = document.createElement("script");
-          script.async = true;
-          script.src = "https://connect.facebook.net/en_US/fbevents.js";
-          script.setAttribute("data-ldp-sale-inject", "fb-pixel");
-          document.head.appendChild(script);
-          cleanupNodes.push(script);
         }
-      }
 
-      window.fbq("init", fbPixelId);
-      window.fbq("track", "PageView");
+        window.fbq("init", fbPixelId);
+        window.fbq("track", "PageView");
+      }
     }
 
     // 1.4 TikTok Pixel
     const tiktokPixelId = config.tiktok_pixel_id?.trim();
     if (tiktokPixelId) {
-      if (!window.ttq) {
-        const ttq: any = (window.ttq = []);
-        ttq.methods = [
-          "page",
-          "track",
-          "identify",
-          "instances",
-          "debug",
-          "on",
-          "off",
-          "once",
-          "ready",
-          "alias",
-          "group",
-          "enableCookie",
-          "disableCookie",
-        ];
-        ttq.setAndDefer = function (t: any, e: string) {
-          t[e] = function (...args: any[]) {
-            t.push([e, ...args]);
+      const hasSsrTikTok = hasSsrTrackingMarker("tiktok-pixel", {
+        id: tiktokPixelId,
+        saleId: saleIdOpt,
+      });
+      const customHasTikTok = htmlContainsTikTokPixelId(customAllHtml, tiktokPixelId);
+      if (!hasSsrTikTok && !customHasTikTok) {
+        if (!window.ttq) {
+          const ttq: any = (window.ttq = []);
+          ttq.methods = [
+            "page",
+            "track",
+            "identify",
+            "instances",
+            "debug",
+            "on",
+            "off",
+            "once",
+            "ready",
+            "alias",
+            "group",
+            "enableCookie",
+            "disableCookie",
+          ];
+          ttq.setAndDefer = function (t: any, e: string) {
+            t[e] = function (...args: any[]) {
+              t.push([e, ...args]);
+            };
           };
-        };
-        for (let i = 0; i < ttq.methods.length; i++) {
-          ttq.setAndDefer(ttq, ttq.methods[i]);
+          for (let i = 0; i < ttq.methods.length; i++) {
+            ttq.setAndDefer(ttq, ttq.methods[i]);
+          }
+          ttq.load = function (e: string, n?: any) {
+            const r = "https://analytics.tiktok.com/i18n/pixel/events.js";
+            ttq._i = ttq._i || {};
+            ttq._i[e] = [];
+            ttq._i[e]._u = r;
+            ttq._t = ttq._t || {};
+            ttq._t[e] = +new Date();
+            ttq._o = ttq._o || {};
+            ttq._o[e] = n || {};
+            const o = document.createElement("script");
+            o.type = "text/javascript";
+            o.async = true;
+            o.src = `${r}?sdkid=${encodeURIComponent(e)}&lib=ttq`;
+            o.setAttribute("data-ldp-sale-inject", "tiktok-pixel");
+            document.head.appendChild(o);
+            cleanupNodes.push(o);
+          };
         }
-        ttq.load = function (e: string, n?: any) {
-          const r = "https://analytics.tiktok.com/i18n/pixel/events.js";
-          ttq._i = ttq._i || {};
-          ttq._i[e] = [];
-          ttq._i[e]._u = r;
-          ttq._t = ttq._t || {};
-          ttq._t[e] = +new Date();
-          ttq._o = ttq._o || {};
-          ttq._o[e] = n || {};
-          const o = document.createElement("script");
-          o.type = "text/javascript";
-          o.async = true;
-          o.src = `${r}?sdkid=${encodeURIComponent(e)}&lib=ttq`;
-          o.setAttribute("data-ldp-sale-inject", "tiktok-pixel");
-          document.head.appendChild(o);
-          cleanupNodes.push(o);
-        };
-      }
 
-      if (typeof window.ttq.load === "function") {
-        window.ttq.load(tiktokPixelId);
-      }
-      if (typeof window.ttq.page === "function") {
-        window.ttq.page();
+        if (typeof window.ttq.load === "function") {
+          window.ttq.load(tiktokPixelId);
+        }
+        if (typeof window.ttq.page === "function") {
+          window.ttq.page();
+        }
       }
     }
 
-    // 1.5 Custom Head / Body Start / Body End HTML & Scripts
-    if (config.inject_head) {
+    // 1.5 Custom Head / Body Start / Body End HTML & Scripts (fallback only if SSR did not emit them)
+    if (config.inject_head && !hasSsrTrackingMarker("head", { saleId: saleIdOpt })) {
       cleanupNodes.push(
         ...injectCustomHtml(config.inject_head, document.head, "append", "head")
       );
     }
-    if (config.inject_body_start) {
+    if (
+      config.inject_body_start &&
+      !hasSsrTrackingMarker("body-start", { saleId: saleIdOpt })
+    ) {
       cleanupNodes.push(
         ...injectCustomHtml(
           config.inject_body_start,
@@ -366,7 +448,10 @@ export default function LdpTrackingManager({
         )
       );
     }
-    if (config.inject_body_end) {
+    if (
+      config.inject_body_end &&
+      !hasSsrTrackingMarker("body-end", { saleId: saleIdOpt })
+    ) {
       cleanupNodes.push(
         ...injectCustomHtml(
           config.inject_body_end,
@@ -379,12 +464,18 @@ export default function LdpTrackingManager({
 
     return () => {
       cleanupNodes.forEach((node) => {
-        if (node && node.parentNode) {
+        if (
+          node &&
+          node.parentNode &&
+          node.hasAttribute("data-ldp-sale-inject") &&
+          !node.hasAttribute("data-ldp-ssr-tracking")
+        ) {
           node.parentNode.removeChild(node);
         }
       });
     };
-  }, [salesConsultant]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saleIdKey, serializedTrackingConfig]);
 
   // 2. Global Event Delegation for Click-to-Call (tel:) and Click-to-Zalo (zalo.me)
   useEffect(() => {

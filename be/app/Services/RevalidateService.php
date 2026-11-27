@@ -25,6 +25,7 @@ class RevalidateService
         \App\Models\Vehicle\CustomerReview::class       => ['reviews', 'homepage'],
         \App\Models\Vehicle\Partner::class              => ['partners', 'homepage'],
         \App\Models\Vehicle\SalesConsultant::class      => ['consultants'],
+        \App\Models\Vehicle\LandingPage::class          => ['landing-pages', 'consultants'],
         \App\Models\Vehicle\Accessory::class            => ['accessories'],
         \App\Models\Vehicle\AccessoryCategory::class    => ['accessories'],
         \App\Models\Post\Post::class                    => ['posts'],
@@ -42,23 +43,31 @@ class RevalidateService
      */
     public static function revalidate(array $tags = [], array $paths = []): void
     {
-        $frontendUrl = config('app.frontend_url');
-        $secret = config('app.revalidate_secret');
+        $frontendUrl = rtrim((string) config('app.frontend_url', 'https://dongnaiford.com.vn'), '/');
+        $secret = (string) config('app.revalidate_secret', 'dnf_revalidate_secret_2026');
 
         if (empty($frontendUrl) || empty($secret)) {
             return;
         }
 
+        $primaryTag = $tags[0] ?? 'cms-data';
+        $primaryPath = $paths[0] ?? '/';
+
+        $payload = [
+            'secret' => $secret,
+            'tag'    => $primaryTag,
+            'path'   => $primaryPath,
+            'tags'   => $tags,
+            'paths'  => $paths,
+        ];
+
         try {
             Http::timeout(5)
                 ->retry(2, 100)
-                ->post("{$frontendUrl}/api/revalidate", [
-                    'secret' => $secret,
-                    'tags'   => $tags,
-                    'paths'  => $paths,
-                ]);
+                ->post("{$frontendUrl}/api/revalidate", $payload);
         } catch (\Throwable $e) {
             Log::warning('Frontend revalidation failed', [
+                'url'     => $frontendUrl,
                 'tags'    => $tags,
                 'paths'   => $paths,
                 'error'   => $e->getMessage(),

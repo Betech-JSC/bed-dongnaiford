@@ -57,7 +57,8 @@ return [
     'url' => env('APP_URL', 'http://localhost'),
     'api_url' => env('API_URL', env('APP_URL') . '/api'),
     'static_url' => env('STATIC_URL', env('APP_URL') . '/static'),
-    'frontend_url' => env('FRONTEND_URL', env('APP_URL')),
+    'frontend_url' => env('FRONTEND_URL', env('NEXT_PUBLIC_SITE_URL', 'https://dongnaiford.com.vn')),
+    'revalidate_secret' => env('REVALIDATE_SECRET', 'dnf_revalidate_secret_2026'),
     'asset_url' => env('ASSET_URL'),
 
     /*

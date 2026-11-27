@@ -4,6 +4,7 @@ import { ldpAPI, bannersAPI, vehiclesAPI, customerHandoversAPI, postsAPI } from 
 import { resolveImageUrl as resolveFileUrl } from "@/lib/site-assets";
 import { formatPersonName } from "@/lib/formatters";
 import LdpHomeClient from "@/components/vehicle/LdpHomeClient";
+import LdpServerTrackingScripts from "@/components/vehicle/LdpServerTrackingScripts";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -233,17 +234,20 @@ export default async function Page({ params }: Props) {
     : (normalizedLeadVehicle ? [normalizedLeadVehicle] : []);
 
   return (
-    <LdpHomeClient
-      salesConsultant={ldpData.sales_consultant}
-      allVehicles={allVehicles}
-      leadVehicle={normalizedLeadVehicle || allVehicles[0]}
-      landingPageId={ldpData.id}
-      salesEmail={ldpData.sales_email || ldpData.sales_consultant?.email}
-      promotions={ldpData.promotions}
-      initialBanners={initialBanners}
-      initialCategories={initialCategories}
-      initialHandovers={initialHandovers}
-      initialArticles={initialArticles}
-    />
+    <>
+      <LdpServerTrackingScripts salesConsultant={ldpData.sales_consultant} />
+      <LdpHomeClient
+        salesConsultant={ldpData.sales_consultant}
+        allVehicles={allVehicles}
+        leadVehicle={normalizedLeadVehicle || allVehicles[0]}
+        landingPageId={ldpData.id}
+        salesEmail={ldpData.sales_email || ldpData.sales_consultant?.email}
+        promotions={ldpData.promotions}
+        initialBanners={initialBanners}
+        initialCategories={initialCategories}
+        initialHandovers={initialHandovers}
+        initialArticles={initialArticles}
+      />
+    </>
   );
 }

@@ -5,6 +5,7 @@ import MainLayoutStructure from "@/components/layout/MainLayoutStructure";
 import { settingsAPI, vehiclesAPI, servicesAPI, accessoriesAPI, usedVehiclesAPI } from "@/lib/api";
 import { SharedDataProvider, type SharedData } from "@/lib/shared-data";
 import PageTransitionLoader from "@/components/shared/PageTransitionLoader";
+import ServerTrackingNodes from "@/components/shared/ServerTrackingNodes";
 import "./globals.css";
 
 const inter = Inter({
@@ -167,66 +168,21 @@ export default async function RootLayout({
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
         />
-        {/* Google Analytics: Managed via CMS inject_head (Settings > General > Head Scripts).
-            DO NOT add GA here — it will cause double-counting of pageviews/events. */}
-        {/* Dynamic Head Inject Code from CMS */}
-        {injectHead && (
-          <script
-            id="cms-head-inject"
-            dangerouslySetInnerHTML={{
-              __html: `
-                (function() {
-                  const runInject = function() {
-                    const temp = document.createElement('div');
-                    temp.innerHTML = \`${injectHead
-                      .replace(/\\/g, '\\\\')
-                      .replace(/`/g, '\\`')
-                      .replace(/\$/g, '\\$')
-                      .replace(/<\/script>/gi, '<\\/script>')}\`;
-                    Array.from(temp.childNodes).forEach(node => {
-                      if (node.tagName === 'SCRIPT') {
-                        const script = document.createElement('script');
-                        Array.from(node.attributes).forEach(attr => script.setAttribute(attr.name, attr.value));
-                        script.innerHTML = node.innerHTML;
-                        document.head.appendChild(script);
-                      } else {
-                        document.head.appendChild(node.cloneNode(true));
-                      }
-                    });
-                  };
-                  if ('requestIdleCallback' in window) {
-                    requestIdleCallback(runInject, { timeout: 3000 });
-                  } else {
-                    setTimeout(runInject, 1000);
-                  }
-                })();
-              `
-            }}
-          />
-        )}
+        {/* Google Analytics & Global Tracking: Managed via CMS inject_head (Settings > General > Head Scripts).
+            Rendered directly in SSR <head> so Google Tag Verification & crawlers detect immediately. */}
+        <ServerTrackingNodes html={injectHead} placement="head" marker="cms-head" />
       </head>
       <body className="min-h-full flex flex-col bg-light text-dark font-sans" suppressHydrationWarning>
         <SharedDataProvider data={sharedData}>
-          {/* Dynamic Body Start Inject Code from CMS */}
-          {injectBodyStart && (
-            <div
-              id="cms-body-start-inject"
-              style={{ display: 'none' }}
-              dangerouslySetInnerHTML={{ __html: injectBodyStart }}
-            />
-          )}
+          {/* Non-head-safe tags from inject_head (e.g. <noscript><img>) + Dynamic Body Start Inject Code from CMS */}
+          <ServerTrackingNodes html={injectHead} placement="head-fallback-body" marker="cms-head-body" />
+          <ServerTrackingNodes html={injectBodyStart} placement="body" marker="cms-body-start" />
           <Suspense fallback={null}>
             <PageTransitionLoader />
           </Suspense>
           <MainLayoutStructure>{children}</MainLayoutStructure>
           {/* Dynamic Body End Inject Code from CMS */}
-          {injectBodyEnd && (
-            <div
-              id="cms-body-end-inject"
-              style={{ display: 'none' }}
-              dangerouslySetInnerHTML={{ __html: injectBodyEnd }}
-            />
-          )}
+          <ServerTrackingNodes html={injectBodyEnd} placement="body" marker="cms-body-end" />
         </SharedDataProvider>
       </body>
     </html>

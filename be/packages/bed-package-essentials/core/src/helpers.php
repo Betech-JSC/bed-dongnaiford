@@ -280,8 +280,8 @@ if (!function_exists('revalidate_frontend')) {
     {
         // Dispatch async để không block CMS response cho người dùng
         dispatch(function () use ($path, $tag) {
-            $frontendUrl = rtrim(env('NEXT_PUBLIC_SITE_URL', 'https://dongnaiford.com.vn'), '/');
-            $secret = env('REVALIDATE_SECRET', 'dnf_revalidate_secret_2026');
+            $frontendUrl = rtrim((string) config('app.frontend_url', 'https://dongnaiford.com.vn'), '/');
+            $secret = (string) config('app.revalidate_secret', 'dnf_revalidate_secret_2026');
             $payload = [
                 'secret' => $secret,
                 'path'   => $path,

@@ -113,10 +113,11 @@ class LandingPageController extends Controller
     {
         $consultantId = $resource?->sales_consultant_id ?? (is_object($request) && method_exists($request, 'input') ? $request->input('sales_consultant_id') : null);
         $trackingConfig = is_object($request) && method_exists($request, 'input') ? $request->input('tracking_config') : null;
+        $consultant = null;
 
-        if (!empty($consultantId) && is_array($trackingConfig)) {
+        if (!empty($consultantId)) {
             $consultant = SalesConsultant::find($consultantId);
-            if ($consultant) {
+            if ($consultant && is_array($trackingConfig)) {
                 $consultant->tracking_config = [
                     'google_ads_id'         => trim((string) ($trackingConfig['google_ads_id'] ?? '')),
                     'google_ads_form_label' => trim((string) ($trackingConfig['google_ads_form_label'] ?? '')),
@@ -134,7 +135,30 @@ class LandingPageController extends Controller
         }
 
         if (function_exists('revalidate_frontend')) {
-            revalidate_frontend();
+            $salesSlug = $consultant?->translate('vi')?->slug ?: $consultant?->slug;
+
+            if (!empty($salesSlug)) {
+                revalidate_frontend("/ldp/{$salesSlug}", 'consultants');
+
+                $vehicleIds = is_array($resource?->vehicle_ids) ? $resource->vehicle_ids : [];
+                if (empty($vehicleIds) && !empty($resource?->vehicle_id)) {
+                    $vehicleIds = [(int) $resource->vehicle_id];
+                }
+                if (!empty($vehicleIds)) {
+                    $vehicleSlugs = Vehicle::with('translations')
+                        ->whereIn('id', array_map('intval', $vehicleIds))
+                        ->get()
+                        ->map(fn($v) => $v->translate('vi')?->slug ?: $v->slug)
+                        ->filter()
+                        ->unique();
+
+                    foreach ($vehicleSlugs as $vehicleSlug) {
+                        revalidate_frontend("/ldp/{$salesSlug}/{$vehicleSlug}", 'landing-pages');
+                    }
+                }
+            } else {
+                revalidate_frontend('/', 'landing-pages');
+            }
         }
 
         return $resource;

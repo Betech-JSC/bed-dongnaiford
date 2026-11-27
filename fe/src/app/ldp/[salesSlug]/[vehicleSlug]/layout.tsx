@@ -2,6 +2,7 @@ import { ldpAPI } from "@/lib/api";
 import { headers } from "next/headers";
 import { resolveImageUrl as resolveFileUrl } from "@/lib/site-assets";
 import { formatPersonName } from "@/lib/formatters";
+import LdpServerTrackingScripts from "@/components/vehicle/LdpServerTrackingScripts";
 
 type LayoutProps = {
   children: React.ReactNode;
@@ -160,6 +161,7 @@ export default async function LdpLayout({
 
   return (
     <>
+      <LdpServerTrackingScripts salesConsultant={ldp.sales_consultant} />
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(autoSchema) }}

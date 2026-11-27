@@ -30,6 +30,7 @@ import { bannersAPI, postsAPI, vehiclesAPI, customerHandoversAPI, contactsAPI } 
 import SafeImage from "@/components/shared/SafeImage";
 import LdpUsedVehiclesBlock from "@/components/blocks/LdpUsedVehiclesBlock";
 import VehicleLayoutClient, { useVehicle } from "./VehicleLayoutClient";
+import { fireLdpFormConversion } from "./LdpTrackingManager";
 import { formatPersonName } from "@/lib/formatters";
 
 // Custom SVG Icons
@@ -527,6 +528,14 @@ function LdpHomeInner({
       }
 
       setLeadSubmitStatus("success");
+      if (salesConsultant) {
+        fireLdpFormConversion({
+          salesConsultant,
+          isTestDrive: false,
+          targetVehicleName: pTitle,
+          customerPhone: leadPhone.trim(),
+        });
+      }
       setLeadName("");
       setLeadPhone("");
       setLeadNote("");
